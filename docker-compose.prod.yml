@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: quizplay
+      POSTGRES_PASSWORD: quizplay
+      POSTGRES_DB: quizplay
+    volumes:
+      - quizplay_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quizplay -d quizplay"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    build: ./backend
+    environment:
+      PORT: 3001
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: quizplay
+      DB_PASSWORD: quizplay
+      DB_NAME: quizplay
+      DB_SYNCHRONIZE: "true"
+      JWT_SECRET: ${JWT_SECRET:-change-me}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@quizplay.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin123}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    environment:
+      API_PROXY_TARGET: http://backend:3001
+    depends_on:
+      - backend
+
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  quizplay_pg:
