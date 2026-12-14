@@ -15,6 +15,7 @@ export class SeedService implements OnModuleInit {
     await this.auth.ensureAdmin();
     await this.quizzes.ensureDefaultPowerUp();
     await this.quizzes.ensureSampleQuiz();
+    await this.quizzes.ensureCapitalismQuiz();
     this.logger.log('Seed data is ready');
   }
 }

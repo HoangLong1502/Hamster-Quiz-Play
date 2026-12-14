@@ -11,7 +11,8 @@ import {
   Quiz,
   SessionPowerUp,
 } from '../entities';
-import { getPowerUpScorer, isPowerUpType, listPowerUpCatalog } from '../powerups/power-up.registry';
+import { isPowerUpType, listPowerUpCatalog, QUESTION_CARDS, type PowerUpType } from '../powerups/power-up.registry';
+import { CAPITALISM_QUESTIONS, CAPITALISM_QUIZ_DESCRIPTION, CAPITALISM_QUIZ_TITLE } from '../seed/capitalism-quiz';
 import { QuestionInputDto } from './dto';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
@@ -30,21 +31,25 @@ export class QuizService {
   ) {}
 
   async ensureDefaultPowerUp() {
-    let powerUp = await this.powerUps.findOne({ where: { type: 'double_points' } });
-    const scorer = getPowerUpScorer('double_points');
-    if (!scorer) return powerUp;
-    if (!powerUp) {
-      powerUp = await this.powerUps.save(
+    for (const item of listPowerUpCatalog()) {
+      const existing = await this.powerUps.findOne({ where: { type: item.type } });
+      if (existing) {
+        existing.name = item.name;
+        existing.description = item.description;
+        existing.isActive = true;
+        await this.powerUps.save(existing);
+        continue;
+      }
+      await this.powerUps.save(
         this.powerUps.create({
-          name: scorer.name,
-          type: scorer.type,
-          description: scorer.description,
-          configuration: { formula: '(currentScore + speedPoints) * 2' },
+          name: item.name,
+          type: item.type,
+          description: item.description,
+          configuration: {},
           isActive: true,
         }),
       );
     }
-    return powerUp;
   }
 
   async ensureSampleQuiz() {
@@ -112,6 +117,41 @@ export class QuizService {
     ];
     for (const sample of samples) {
       await this.addQuestion(quiz.id, sample);
+    }
+  }
+
+  async ensureCapitalismQuiz() {
+    await this.ensureDefaultPowerUp();
+    let existing = await this.quizzes.findOne({ where: { title: CAPITALISM_QUIZ_TITLE } });
+    if (!existing) {
+      const quiz = await this.create(CAPITALISM_QUIZ_TITLE, CAPITALISM_QUIZ_DESCRIPTION);
+      for (const item of CAPITALISM_QUESTIONS) {
+        await this.addQuestion(quiz.id, item);
+      }
+      existing = await this.quizzes.findOne({ where: { id: quiz.id } });
+    }
+    if (!existing) return;
+    existing.description = CAPITALISM_QUIZ_DESCRIPTION;
+    await this.quizzes.save(existing);
+    await this.assignCapitalismCards(existing.id);
+  }
+
+  private async assignCapitalismCards(quizId: string) {
+    const plan: Record<number, PowerUpType> = {
+      0: 'double_points',
+      3: 'attack',
+      5: 'steal',
+      7: 'double_points',
+      10: 'attack',
+      12: 'steal',
+      14: 'double_points',
+      17: 'attack',
+      19: 'steal',
+    };
+    const questions = await this.questions.find({ where: { quizId }, order: { order: 'ASC' } });
+    for (const question of questions) {
+      const type = plan[question.order];
+      await this.syncPowerUps(question.id, type ? [{ type, enabled: true }] : []);
     }
   }
 
@@ -282,10 +322,10 @@ export class QuizService {
     );
     const current = await this.questionPowerUps.find({ where: { questionId }, relations: { powerUp: true } });
     for (const link of current) {
-      if (!wanted.has(link.powerUp.type as 'double_points')) {
+      if (!wanted.has(link.powerUp.type as PowerUpType)) {
         await this.questionPowerUps.delete(link.id);
       } else {
-        wanted.delete(link.powerUp.type as 'double_points');
+        wanted.delete(link.powerUp.type as PowerUpType);
       }
     }
     for (const type of wanted) {
@@ -340,7 +380,9 @@ export class QuizService {
     const serializedQuestions = questions
       .sort((a, b) => a.order - b.order)
       .map((question) => {
-        const doubleLink = question.powerUps.find((link) => link.powerUp?.type === 'double_points');
+        const doubleLink = question.powerUps.find((link) =>
+          link.powerUp?.type === 'double_points' || link.powerUp?.type === 'attack' || link.powerUp?.type === 'steal',
+        );
         const answers = [...question.answers].sort((a, b) => a.position - b.position);
         return {
           id: question.id,
@@ -357,8 +399,10 @@ export class QuizService {
           })),
           powerUp: doubleLink
             ? {
-                type: 'double_points' as const,
-                name: 'Double Points',
+                type: (doubleLink.powerUp.type === 'attack' || doubleLink.powerUp.type === 'steal'
+                  ? doubleLink.powerUp.type
+                  : 'double_points') as 'double_points' | 'attack' | 'steal',
+                name: QUESTION_CARDS[doubleLink.powerUp.type as PowerUpType]?.name ?? doubleLink.powerUp.name,
                 enabled: true,
                 globallyEnabled: Boolean(globalDouble?.isActive),
                 status: globalDouble?.isActive ? 'Enabled' : 'Disabled',
@@ -375,7 +419,7 @@ export class QuizService {
         .map((question) => ({
           questionId: question.id,
           questionNumber: question.order + 1,
-          specialFunction: 'Double Points x2',
+          specialFunction: question.powerUp?.name ?? 'Double Points x2',
           status: question.powerUp?.status,
         })),
       questions: serializedQuestions,

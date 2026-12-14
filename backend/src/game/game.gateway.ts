@@ -93,6 +93,36 @@ export class GameGateway implements OnGatewayInit, OnGatewayDisconnect {
     }
   }
 
+  @SubscribeMessage('buzz')
+  buzz(client: Socket) {
+    const data = client.data as ClientData;
+    if (data.role !== 'player' || !data.sessionId || !data.playerId) {
+      return { ok: false, message: 'Chỉ người chơi trong phòng mới bấm được.' };
+    }
+    return this.flow.buzz(data.sessionId, data.playerId);
+  }
+
+  @SubscribeMessage('play_card')
+  playCard(client: Socket, payload?: { targetId?: string }) {
+    const data = client.data as ClientData;
+    if (data.role !== 'player' || !data.sessionId || !data.playerId) {
+      return { ok: false, message: 'Chỉ người chơi mới dùng được thẻ.' };
+    }
+    if (!payload?.targetId) return { ok: false, message: 'Chọn một nhóm.' };
+    return this.flow.playCard(data.sessionId, data.playerId, payload.targetId);
+  }
+
+  @SubscribeMessage('admin_call_player')
+  callPlayer(client: Socket, payload?: { playerId?: string }) {
+    return this.admin(client, (sessionId) => this.flow.callPlayer(sessionId, payload?.playerId));
+  }
+
+  @SubscribeMessage('admin_judge')
+  judge(client: Socket, payload?: { answerId?: string }) {
+    if (!payload?.answerId) return { ok: false, message: 'Chọn đáp án A B C hoặc D.' };
+    return this.admin(client, (sessionId) => this.flow.judge(sessionId, payload.answerId!));
+  }
+
   @SubscribeMessage('submit_answer')
   async submitAnswer(client: Socket, payload: { questionId?: string; answerId?: string }) {
     const data = client.data as ClientData;
@@ -107,6 +137,15 @@ export class GameGateway implements OnGatewayInit, OnGatewayDisconnect {
       client.emit('answer_result', response.result);
     }
     return response;
+  }
+
+  @SubscribeMessage('use_sabotage')
+  useSabotage(client: Socket, payload?: { targetId?: string }) {
+    const data = client.data as ClientData;
+    if (data.role !== 'player' || !data.sessionId || !data.playerId) {
+      return { ok: false, message: 'Only a joined player can use that move.' };
+    }
+    return this.flow.useSabotage(data.sessionId, data.playerId, payload?.targetId);
   }
 
   @SubscribeMessage('admin_start_game')

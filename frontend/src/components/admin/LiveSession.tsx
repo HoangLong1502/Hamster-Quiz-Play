@@ -1,12 +1,21 @@
 'use client';
 
 import { QRCodeSVG } from 'qrcode.react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Leaderboard } from '@/components/game/Leaderboard';
 import { ResultsScreen } from '@/components/game/ResultsScreen';
 import { api } from '@/lib/api';
-import type { SessionDetail } from '@/lib/types';
+import type { PlayView, SessionDetail } from '@/lib/types';
 import { useGame } from '@/lib/useGame';
+
+function discardFinishedSession(id: string) {
+  const token = localStorage.getItem('quizplay-admin-token');
+  void fetch(`/api/sessions/${id}`, {
+    method: 'DELETE',
+    keepalive: true,
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  }).catch(() => undefined);
+}
 
 export function LiveSession({ sessionId }: { sessionId: string }) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
@@ -37,6 +46,42 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
     }
   }, [game.room?.status, detail]);
 
+  useEffect(() => {
+    if (game.room?.status === 'finished') window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [game.room?.status]);
+
+  const finished = game.room?.status === 'finished' || detail?.status === 'finished';
+  const stay = useRef<{ id: string; gen: number } | null>(null);
+  useEffect(() => {
+    if (!finished) {
+      stay.current = null;
+      return undefined;
+    }
+    const gen = (stay.current?.gen ?? 0) + 1;
+    const watch = { id: sessionId, gen };
+    stay.current = watch;
+    let reload = false;
+    const onNavigate = (event: Event) => {
+      if ((event as Event & { navigationType?: string }).navigationType === 'reload') reload = true;
+    };
+    const onPageHide = () => {
+      if (!reload) discardFinishedSession(sessionId);
+    };
+    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    navigation?.addEventListener('navigate', onNavigate);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      navigation?.removeEventListener('navigate', onNavigate);
+      window.removeEventListener('pagehide', onPageHide);
+      queueMicrotask(() => {
+        const current = stay.current;
+        const stillHere = current?.id === watch.id && current.gen !== watch.gen;
+        if (stillHere || reload) return;
+        discardFinishedSession(watch.id);
+      });
+    };
+  }, [finished, sessionId]);
+
   if (!detail || !token) return <p>{error || 'Opening the room…'}</p>;
   const room = game.room;
   const players = room?.players ?? detail.players;
@@ -58,26 +103,90 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
     }
   }
 
-  async function chooseMode(mode: 'classic' | 'duel') {
-    setError(null);
-    try {
-      const next = await api<SessionDetail>(`/sessions/${sessionId}/mode`, {
-        method: 'PATCH',
-        body: JSON.stringify({ mode }),
-      });
-      setDetail(next);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not change the mode.');
-    }
-  }
-
   async function copy() {
     if (!detail?.joinUrl) return;
     await navigator.clipboard.writeText(detail.joinUrl);
   }
 
-  const seconds = Math.ceil(game.remainingMs / 1000);
-  const power = room?.powerUp;
+  const play = room?.play;
+  const question = room?.question;
+  const showQuestion = (status === 'question' || status === 'reveal') && question;
+  const letters = question?.answers ?? [];
+
+  const turnSeconds = play?.activePlayerId ? Math.max(0, Math.ceil(game.remainingMs / 1000)) : null;
+
+  if (showQuestion && question) {
+    return (
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <section className="rounded-[2rem] border-4 border-slate-950 bg-slate-950 p-5 text-white shadow-xl sm:p-7" data-testid="admin-board">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-300">
+                Câu {question.index + 1} / {question.count}
+                {play?.cardName ? ` · ${play.cardName}` : ''}
+              </p>
+              <h1 className="font-display mt-2 text-3xl leading-snug sm:text-4xl">{question.content}</h1>
+            </div>
+            {turnSeconds != null && <Clock seconds={turnSeconds} light />}
+          </div>
+          {play?.activeName && status === 'question' && (
+            <p className="mt-4 font-extrabold text-emerald-300">Đang chấm cho {play.activeName}. Còn {turnSeconds}s. Chọn A B C D theo lời họ đọc.</p>
+          )}
+          {!play?.activePlayerId && status === 'question' && !play?.pendingTarget && (
+            <p className="mt-4 font-bold text-white/70">Chọn nhóm ở hàng đợi bên cạnh khi họ bấm trả lời.</p>
+          )}
+          {play?.pendingTarget && (
+            <p className="mt-4 font-extrabold text-fuchsia-300">Đúng. Nhóm đó đang chọn mục tiêu của {play.cardName}.</p>
+          )}
+          {play?.lastResult && (
+            <p className={`mt-4 font-extrabold ${play.lastResult.isCorrect ? 'text-emerald-300' : 'text-rose-300'}`}>
+              {play.lastResult.displayName}: {play.lastResult.timedOut ? 'Hết 10 giây' : play.lastResult.isCorrect ? 'Đúng' : 'Sai, qua người kế tiếp'}
+              {play.lastResult.taken > 0 && play.lastResult.targetName
+                ? play.card === 'steal'
+                  ? ` · cướp ${play.lastResult.taken} từ ${play.lastResult.targetName}`
+                  : ` · tấn công ${play.lastResult.targetName} -${play.lastResult.taken}`
+                : ''}
+            </p>
+          )}
+          <div className="mt-6 grid gap-3 sm:grid-cols-2" data-testid="admin-answers">
+            {letters.map((answer) => (
+              <button
+                key={answer.id}
+                type="button"
+                disabled={status !== 'question' || !play?.activePlayerId}
+                className="rounded-2xl bg-white px-4 py-4 text-left font-bold text-slate-950 enabled:hover:bg-emerald-100 disabled:opacity-40"
+                onClick={() => void command('admin_judge', { answerId: answer.id })}
+              >
+                <span className="mr-2 font-display text-3xl text-emerald-700">{answer.label}</span>
+                {answer.content}
+              </button>
+            ))}
+          </div>
+          {error && <p className="mt-4 rounded-2xl bg-rose-500/20 px-4 py-3 font-bold text-rose-100">{error}</p>}
+          <div className="mt-5 flex flex-wrap gap-2">
+            <Control label="Câu tiếp" onClick={() => void command('admin_skip_question')} />
+            <Control label="Kết thúc" onClick={() => void command('admin_end_game')} danger />
+          </div>
+        </section>
+        <QueueCard play={play} onCall={(playerId) => void command('admin_call_player', { playerId })} />
+      </div>
+    );
+  }
+
+  if (status === 'finished') {
+    return (
+      <div className="space-y-4" data-testid="admin-finished">
+        <div className="rounded-3xl bg-white p-5 shadow-sm">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Game over</p>
+          <h1 className="font-display text-4xl">{detail.quiz.title}</h1>
+          <p className="mt-1 font-bold">Room code: <span className="font-display tracking-widest">{detail.roomCode}</span></p>
+        </div>
+        {error && <p className="rounded-2xl bg-rose-50 px-4 py-3 font-bold text-rose-800">{error}</p>}
+        {room?.results && <ResultsScreen results={room.results} />}
+        <Leaderboard entries={room?.leaderboard ?? []} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -85,25 +194,9 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Ready to play</p>
         <h1 className="font-display text-4xl">Quiz: {detail.quiz.title}</h1>
         <p className="mt-1 font-bold">Room code: <span className="font-display tracking-widest">{detail.roomCode}</span></p>
-        <p data-testid="player-count">Players joined: {players.length}</p>
+        <p data-testid="player-count">Nhóm đã vào: {players.length}</p>
         {status === 'lobby' && (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2" data-testid="mode-picker">
-            <ModeCard
-              title="Classic"
-              body="Everyone answers together. The timer counts down and faster correct hits score more."
-              selected={(room?.mode ?? detail.mode) !== 'duel'}
-              onClick={() => void chooseMode('classic')}
-            />
-            <ModeCard
-              title="1v1"
-              body="Players are paired each round with someone new. No timer — the first correct hit wins. If the quiz ends in a tie, earlier questions are replayed."
-              selected={(room?.mode ?? detail.mode) === 'duel'}
-              onClick={() => void chooseMode('duel')}
-            />
-          </div>
-        )}
-        {status === 'lobby' && (room?.mode ?? detail.mode) === 'duel' && players.length < 2 && (
-          <p className="mt-3 font-bold text-amber-800">1v1 needs at least two players before it can start.</p>
+          <p className="mt-3 font-bold">Bấm Start. Câu hỏi và 4 đáp án hiện ở đây. Người chơi bấm chuông để xếp hàng.</p>
         )}
         {detail.joinUrl ? (
           <div className="mt-4 flex flex-wrap items-center gap-6" data-join-url={detail.joinUrl}>
@@ -134,145 +227,66 @@ export function LiveSession({ sessionId }: { sessionId: string }) {
         )}
       </div>
 
-      {error && <p className="rounded-2xl bg-rose-50 px-4 py-3 font-bold text-rose-800">{error}</p>}
-
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <section className="space-y-4">
-          <div className="rounded-3xl bg-white p-5 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-bold uppercase text-slate-500">Live control · {status}</div>
-                <h2 className="font-display text-2xl">
-                  {status === 'finished'
-                    ? 'Finished'
-                    : room?.mode === 'duel' && room.duel
-                      ? `1v1 · Round ${room.duel.round + 1}${room.duel.reused ? ' · replay' : ''}`
-                      : room?.question
-                        ? `Question ${room.question.index + 1} / ${room.question.count}`
-                        : 'Lobby'}
-                </h2>
-              </div>
-              <div className="font-display text-4xl tabular-nums" data-testid="admin-timer">
-                {room?.mode === 'duel' && status === 'question'
-                  ? 'Race'
-                  : status === 'question' || status === 'paused' || status === 'countdown'
-                    ? `${seconds}s`
-                    : status === 'reveal'
-                      ? 'Reveal'
-                      : '—'}
-              </div>
-            </div>
-            {status === 'countdown' && <p className="mt-3 text-lg font-bold">Starting together in {seconds}s</p>}
-            {status !== 'finished' && status !== 'countdown' && room?.question && <p className="mt-3 text-lg font-bold">{room.question.content}</p>}
-            <div className="mt-4 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-              <Stat label="Connected" value={String(room?.answerStats.connectedPlayers ?? 0)} />
-              <Stat label="Answered" value={String(room?.answerStats.answered ?? 0)} />
-              <Stat label="Correct" value={String(room?.answerStats.correct ?? 0)} />
-              <Stat label="Incorrect" value={String(room?.answerStats.incorrect ?? 0)} />
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {status === 'lobby' && <Control label="Start game" onClick={() => void command('admin_start_game')} />}
-              {status === 'question' && room?.mode !== 'duel' && <Control label="Pause" onClick={() => void command('admin_pause_game')} />}
-              {status === 'paused' && <Control label="Resume" onClick={() => void command('admin_resume_game')} />}
-              {(status === 'question' || status === 'paused' || status === 'reveal') && (
-                <Control label={room?.mode === 'duel' ? 'Skip round' : 'Skip question'} onClick={() => void command('admin_skip_question')} />
-              )}
-              {status !== 'finished' && <Control label={status === 'lobby' ? 'Cancel room' : 'End game'} onClick={() => void command('admin_end_game')} danger />}
-            </div>
-            {power && (status === 'question' || status === 'paused') && (
-              <div className="mt-4 rounded-2xl bg-fuchsia-50 p-4">
-                <div className="font-extrabold">Active power-up</div>
-                {!power.assigned && <p className="text-sm">Double Points is not assigned to this question.</p>}
-                {power.assigned && !power.globallyEnabled && (
-                  <p className="text-sm">Double Points is assigned, but it is switched off in Settings.</p>
-                )}
-                {power.assigned && power.globallyEnabled && (
-                  <>
-                    <p className="text-sm">Double Points x2 is {power.active ? 'active' : 'inactive'} for players who have not answered yet.</p>
-                    <button
-                      type="button"
-                      className="mt-2 rounded-xl bg-fuchsia-700 px-4 py-2 text-sm font-bold text-white"
-                      onClick={() => void command('admin_activate_powerup', { type: 'double_points', active: !power.active })}
-                    >
-                      {power.active ? 'Deactivate Double Points' : 'Activate Double Points'}
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-            {room?.mode === 'duel' && room.duel && status !== 'lobby' && status !== 'countdown' && (
-              <ul className="mt-4 space-y-2" data-testid="duel-pairings">
-                {room.duel.matches.map((match) => (
-                  <li key={`${match.playerAId}-${match.playerBId}`} className="rounded-2xl bg-slate-50 px-3 py-2 font-bold">
-                    {match.playerAName} vs {match.playerBName}
-                    {match.winnerId
-                      ? ` · ${match.winnerId === match.playerAId ? match.playerAName : match.playerBName} wins`
-                      : match.status === 'draw'
-                        ? ' · draw'
-                        : ' · racing'}
-                  </li>
-                ))}
-                {room.duel.byePlayerId && (
-                  <li className="rounded-2xl bg-amber-50 px-3 py-2 font-bold">
-                    Sitting out: {players.find((player) => player.id === room.duel?.byePlayerId)?.displayName ?? 'A player'}
-                  </li>
-                )}
-              </ul>
-            )}
-            {room?.question?.correctAnswerId && status === 'reveal' && (
-              <p className="mt-3 text-sm font-bold text-emerald-700">Correct answer revealed to players.</p>
-            )}
-          </div>
-          <div className="rounded-3xl bg-white p-5 shadow-sm">
-            <h2 className="font-display text-2xl">Players in the room</h2>
-            <ul className="mt-3 divide-y">
-              {players.map((player) => (
-                <li key={player.id} className="flex items-center justify-between py-2">
-                  <span className="font-bold">{player.displayName}</span>
-                  <span className="text-sm text-slate-500">{player.totalScore} {(room?.mode ?? detail.mode) === 'duel' ? 'wins' : 'pts'} · {player.connectionStatus}</span>
-                </li>
-              ))}
-              {players.length === 0 && <li className="py-3 text-sm text-slate-500">Nobody has joined yet.</li>}
-            </ul>
-          </div>
-          {status === 'finished' && room?.results && <ResultsScreen results={room.results} />}
-        </section>
-        <Leaderboard entries={room?.leaderboard ?? []} />
+      {error && <p className="mt-4 rounded-2xl bg-rose-50 px-4 py-3 font-bold text-rose-800">{error}</p>}
+      <div className="mt-4 rounded-3xl bg-white p-5 shadow-sm">
+        <h2 className="font-display text-2xl">Nhóm trong phòng</h2>
+        <ul className="mt-3 divide-y">
+          {players.map((player) => (
+            <li key={player.id} className="flex items-center justify-between py-2">
+              <span className="font-bold">{player.displayName}</span>
+              <span className="text-sm text-slate-500">{player.connectionStatus}</span>
+            </li>
+          ))}
+          {players.length === 0 && <li className="py-3 text-sm text-slate-500">Chưa có ai vào.</li>}
+        </ul>
+        {status === 'lobby' && (
+          <button type="button" onClick={() => void command('admin_end_game')} className="mt-4 rounded-xl bg-rose-600 px-4 py-2 font-bold text-white">Hủy phòng</button>
+        )}
       </div>
     </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function QueueCard({
+  play,
+  onCall,
+}: {
+  play: PlayView | null | undefined;
+  onCall: (playerId: string) => void;
+}) {
+  const firstWaiting = play?.queue.find((entry) => entry.status === 'waiting');
   return (
-    <div className="rounded-2xl bg-slate-50 px-3 py-2">
-      <div className="text-xs uppercase text-slate-500">{label}</div>
-      <div className="font-display text-2xl">{value}</div>
-    </div>
+    <aside className="rounded-[2rem] border-4 border-emerald-700 bg-white p-5 shadow-xl" data-testid="buzz-queue">
+      <h2 className="font-display text-2xl">Hàng đợi</h2>
+      <ul className="mt-3 space-y-2">
+        {(play?.queue ?? []).map((entry) => (
+          <li key={entry.playerId} className="flex items-center justify-between gap-2 rounded-2xl bg-slate-50 px-3 py-3">
+            <div>
+              <div className="text-xs font-bold uppercase text-slate-500">#{entry.place}</div>
+              <div className="font-extrabold">{entry.displayName}</div>
+            </div>
+            {entry.status === 'waiting' && entry.playerId === firstWaiting?.playerId && !play?.activePlayerId && (
+              <button type="button" className="rounded-xl bg-emerald-600 px-3 py-2 text-sm font-bold text-white" onClick={() => onCall(entry.playerId)}>
+                Cho trả lời
+              </button>
+            )}
+            {entry.status === 'active' && <span className="text-sm font-bold text-emerald-700">10s</span>}
+            {entry.status === 'wrong' && <span className="text-sm font-bold text-rose-700">Sai</span>}
+            {entry.status === 'correct' && <span className="text-sm font-bold text-emerald-700">Đúng</span>}
+          </li>
+        ))}
+        {(play?.queue.length ?? 0) === 0 && <li className="py-3 text-sm text-slate-500">Chưa ai bấm trả lời.</li>}
+      </ul>
+    </aside>
   );
 }
 
-function ModeCard({
-  title,
-  body,
-  selected,
-  onClick,
-}: {
-  title: string;
-  body: string;
-  selected: boolean;
-  onClick: () => void;
-}) {
+function Clock({ seconds, light = false }: { seconds: number; light?: boolean }) {
+  const urgent = seconds <= 3;
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      data-testid={`mode-${title.toLowerCase()}`}
-      className={`rounded-2xl border-2 p-4 text-left ${selected ? 'border-emerald-600 bg-emerald-50' : 'border-slate-200 bg-white'}`}
-    >
-      <div className="font-display text-2xl">{title}</div>
-      <p className="mt-1 text-sm font-bold text-slate-600">{body}</p>
-    </button>
+    <div className={`grid h-20 w-20 shrink-0 place-items-center rounded-full border-8 font-display text-4xl ${urgent ? 'border-rose-500 text-rose-500' : light ? 'border-emerald-400 text-emerald-300' : 'border-emerald-600 text-emerald-700'}`}>
+      {seconds}
+    </div>
   );
 }
 

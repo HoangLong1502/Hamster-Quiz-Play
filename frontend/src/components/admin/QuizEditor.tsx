@@ -61,12 +61,15 @@ export function QuizEditor({ quizId }: { quizId: string }) {
   }
 
   function payload() {
+    const current = quiz?.questions.find((question) => question.id === selected)?.powerUp?.type ?? null;
+    const kept = !draft.doublePoints && current && current !== 'double_points' ? current : null;
+    const card = draft.doublePoints ? 'double_points' : kept;
     return {
       content: draft.content,
       duration: Number(draft.duration),
       explanation: draft.explanation,
       answers: draft.answers,
-      powerUps: [{ type: 'double_points', enabled: draft.doublePoints }],
+      powerUps: card ? [{ type: card, enabled: true }] : [],
     };
   }
 

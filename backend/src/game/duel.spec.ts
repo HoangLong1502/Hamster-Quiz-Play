@@ -1,4 +1,4 @@
-import { hasSoleLeader, pairRound } from './duel';
+import { applySabotageScores, hasSoleLeader, nextLives, pairRound, rollSabotage } from './duel';
 
 describe('pairRound', () => {
   const four = ['a', 'b', 'c', 'd'];
@@ -35,6 +35,30 @@ describe('pairRound', () => {
     }
     expect(new Set(byes).size).toBe(3);
     expect(new Set(matches).size).toBe(3);
+  });
+});
+
+describe('sabotage', () => {
+  it('offers nothing when the roll misses the small chance', () => {
+    expect(rollSabotage(() => 0.5)).toBeNull();
+  });
+
+  it('offers a stick hit when the roll lands', () => {
+    expect(rollSabotage(() => 0)).toBe('stick');
+    expect(rollSabotage(() => 0.17)).toBe('stick');
+  });
+
+  it('drops five points without going below zero', () => {
+    expect(applySabotageScores('stick', 4, 8)).toEqual({ attackerScore: 4, victimScore: 3 });
+    expect(applySabotageScores('stick', 4, 2)).toEqual({ attackerScore: 4, victimScore: 0 });
+  });
+});
+describe('lives', () => {
+  it('keeps a life on a first correct hit and spends one when slow or wrong', () => {
+    expect(nextLives(5, 'win')).toBe(5);
+    expect(nextLives(5, 'slow')).toBe(4);
+    expect(nextLives(4, 'wrong')).toBe(3);
+    expect(nextLives(0, 'wrong')).toBe(0);
   });
 });
 

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { GameSession, Player, Question, Quiz } from '../entities';
+import { SessionService } from '../session/session.service';
 
 @Injectable()
 export class DashboardService {
@@ -10,9 +11,11 @@ export class DashboardService {
     @InjectRepository(Question) private readonly questions: Repository<Question>,
     @InjectRepository(GameSession) private readonly sessions: Repository<GameSession>,
     @InjectRepository(Player) private readonly players: Repository<Player>,
+    private readonly sessionService: SessionService,
   ) {}
 
   async stats() {
+    await this.sessionService.purgeFinished();
     const [quizCount, questionCount, sessionCount, playerCount, recent] = await Promise.all([
       this.quizzes.count(),
       this.questions.count(),

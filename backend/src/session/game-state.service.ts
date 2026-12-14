@@ -1,7 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { seededShuffle } from '../common/seeded-shuffle';
 import {
   GameSession,
   Player,
@@ -14,6 +13,7 @@ import type {
   DuelView,
   GameMode,
   LeaderboardEntry,
+  PlayView,
   PowerUpView,
   PublicPlayer,
   QuestionBreakdown,
@@ -23,7 +23,7 @@ import type {
   SessionPhase,
   YourSelection,
 } from '../game/game.types';
-import { getPowerUpScorer, isPowerUpType, type PowerUpType } from '../powerups/power-up.registry';
+import { getPowerUpScorer, isPowerUpType, QUESTION_CARDS, type PowerUpType } from '../powerups/power-up.registry';
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 
@@ -52,7 +52,7 @@ export class GameStateService {
     const state = await this.buildPublicState(sessionId);
     this.notifier.emit(sessionId, 'room_updated', state);
     this.notifier.emit(sessionId, 'leaderboard_updated', { leaderboard: state.leaderboard });
-    if (state.status === 'question' || state.status === 'reveal' || state.status === 'paused' || state.status === 'countdown') {
+    if (state.status === 'question' || state.status === 'reveal' || state.status === 'paused' || state.status === 'countdown' || state.status === 'pairing') {
       this.notifier.emit(sessionId, 'timer_updated', {
         remainingMs: state.remainingMs,
         status: state.status,
@@ -92,6 +92,7 @@ export class GameStateService {
       session.currentQuestionIndex >= 0 && session.currentQuestionIndex < snapshot.length
         ? snapshot[session.currentQuestionIndex]
         : null;
+    const showScores = status === 'finished';
     const showSecrets = status === 'reveal' || status === 'finished';
     const duelMode = session.mode === 'duel';
     const round = session.duelState?.round ?? 0;
@@ -124,8 +125,11 @@ export class GameStateService {
       quizTitle: session.quiz.title,
       mode: duelMode ? 'duel' : 'classic',
       status,
-      players: players.map((player) => this.toPublicPlayer(player)),
-      leaderboard,
+      players: players.map((player) => ({
+        ...this.toPublicPlayer(player),
+        totalScore: showScores ? player.totalScore : 0,
+      })),
+      leaderboard: showScores ? leaderboard : [],
       question: current
         ? {
             id: current.id,
@@ -133,11 +137,13 @@ export class GameStateService {
             count: snapshot.length,
             content: current.content,
             duration: current.duration,
-            answers: seededShuffle(current.answers, duelMode ? `${session.id}:${current.id}:${round}` : `${session.id}:${current.id}`).map((answer) => ({
-              id: answer.id,
-              content: answer.content,
-              label: LETTERS[answer.position] ?? '?',
-            })),
+            answers: [...current.answers]
+              .sort((left, right) => left.position - right.position)
+              .map((answer, index) => ({
+                id: answer.id,
+                content: answer.content,
+                label: LETTERS[index] ?? '?',
+              })),
             correctAnswerId: showSecrets ? current.answers.find((answer) => answer.isCorrect)?.id ?? null : null,
             explanation: showSecrets ? current.explanation : null,
           }
@@ -152,17 +158,47 @@ export class GameStateService {
         incorrect: questionAnswers.filter((answer) => !answer.isCorrect).length,
       },
       results: status === 'finished' ? this.results(session, players, answers, powerRows) : null,
+      play: this.playView(session.playState, players),
       remainingMs: this.remainingMs(session),
       serverNow: Date.now(),
     };
     if (playerId) {
       const me = players.find((player) => player.id === playerId);
       state.self = me
-        ? { id: me.id, displayName: me.displayName, totalScore: me.totalScore }
+        ? { id: me.id, displayName: me.displayName, totalScore: me.totalScore, lives: me.lives }
         : null;
       state.yourSelection = yourSelection ?? null;
+      const offer = session.duelState?.offers?.find((item) => item.playerId === playerId);
+      state.sabotageOffer = offer?.type === 'stick' ? 'stick' : null;
     }
     return state;
+  }
+
+  private playView(play: GameSession['playState'], players: Player[]): PlayView | null {
+    if (!play) return null;
+    const names = new Map(players.map((player) => [player.id, player.displayName]));
+    return {
+      queue: play.queue.map((entry, index) => ({
+        playerId: entry.playerId,
+        displayName: names.get(entry.playerId) ?? 'Nhóm',
+        status: entry.status,
+        place: index + 1,
+      })),
+      activePlayerId: play.activePlayerId,
+      activeName: play.activePlayerId ? names.get(play.activePlayerId) ?? null : null,
+      answerEndsAt: play.answerEndsAt ?? null,
+      pendingTarget: play.pendingTarget,
+      winnerId: play.winnerId,
+      card: play.card,
+      cardName: play.card ? QUESTION_CARDS[play.card].name : null,
+      lastResult: play.lastResult
+        ? {
+            ...play.lastResult,
+            displayName: names.get(play.lastResult.playerId) ?? 'Nhóm',
+            targetName: play.lastResult.targetId ? names.get(play.lastResult.targetId) ?? null : null,
+          }
+        : null,
+    };
   }
 
   private powerUpView(
@@ -187,6 +223,7 @@ export class GameStateService {
     const duel = session.duelState;
     if (!duel) return null;
     const names = new Map(players.map((player) => [player.id, player.displayName]));
+    const lives = new Map(players.map((player) => [player.id, player.lives]));
     return {
       round: duel.round,
       reused: duel.round >= (session.questionSnapshot?.length ?? 0),
@@ -197,8 +234,10 @@ export class GameStateService {
         return {
           playerAId,
           playerAName: names.get(playerAId) ?? 'Player',
+          playerALives: lives.get(playerAId) ?? 5,
           playerBId,
           playerBName: names.get(playerBId) ?? 'Player',
+          playerBLives: lives.get(playerBId) ?? 5,
           winnerId: winner?.playerId ?? null,
           status: winner ? 'won' : rows.length >= 2 ? 'draw' : 'open',
         };
@@ -270,6 +309,21 @@ export class GameStateService {
     };
   }
 
+  async isFrontRunner(sessionId: string, playerId: string) {
+    const players = await this.players.find({ where: { sessionId } });
+    if (players.length === 0) return false;
+    const answers = await this.answers.find({ where: players.map((player) => ({ playerId: player.id })) });
+    const ranked = [...players].sort((left, right) => this.comparePlayers(this.withPending(left, answers), this.withPending(right, answers), answers));
+    return ranked[0]?.id === playerId;
+  }
+
+  private withPending(player: Player, answers: PlayerAnswer[]) {
+    const pending = answers
+      .filter((answer) => answer.playerId === player.id && answer.scoreApplied === false)
+      .reduce((sum, answer) => sum + answer.awardedPoints, 0);
+    return { ...player, totalScore: player.totalScore + pending };
+  }
+
   private comparePlayers(left: Player, right: Player, answers: PlayerAnswer[]) {
     if (right.totalScore !== left.totalScore) return right.totalScore - left.totalScore;
     const timeDelta = this.correctResponseTime(left.id, answers) - this.correctResponseTime(right.id, answers);
@@ -286,7 +340,10 @@ export class GameStateService {
   private remainingMs(session: GameSession) {
     const now = Date.now();
     if (session.status === 'paused') return Math.max(0, session.pausedRemainingMs ?? 0);
-    if ((session.status === 'question' || session.status === 'countdown') && session.questionEndsAt) {
+    if (session.status === 'question' && session.playState?.answerEndsAt) {
+      return Math.max(0, session.playState.answerEndsAt - now);
+    }
+    if ((session.status === 'question' || session.status === 'countdown' || session.status === 'pairing') && session.questionEndsAt) {
       return Math.max(0, session.questionEndsAt.getTime() - now);
     }
     if (session.status === 'reveal' && session.revealEndsAt) {
@@ -300,6 +357,7 @@ export class GameStateService {
       id: player.id,
       displayName: player.displayName,
       totalScore: player.totalScore,
+      lives: player.lives,
       connectionStatus: player.connectionStatus === 'online' ? 'online' : 'offline',
       joinedAt: player.joinedAt.toISOString(),
     };

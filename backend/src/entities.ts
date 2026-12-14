@@ -10,7 +10,7 @@ import {
   PrimaryGeneratedColumn,
   Unique,
 } from 'typeorm';
-import type { DuelState, LiveQuestion } from './game/game.types';
+import type { DuelState, LiveQuestion, PlayState } from './game/game.types';
 
 @Entity()
 export class AdminUser {
@@ -188,6 +188,9 @@ export class GameSession {
   @Column({ type: 'jsonb', nullable: true })
   duelState!: DuelState | null;
 
+  @Column({ type: 'jsonb', nullable: true })
+  playState!: PlayState | null;
+
   @Column({ type: 'int', default: -1 })
   currentQuestionIndex!: number;
 
@@ -241,6 +244,9 @@ export class Player {
   @Column({ type: 'int', default: 0 })
   totalScore!: number;
 
+  @Column({ type: 'int', default: 5 })
+  lives!: number;
+
   @Column({ default: 'offline' })
   connectionStatus!: string;
 
@@ -293,6 +299,9 @@ export class PlayerAnswer {
 
   @Column({ type: 'int' })
   awardedPoints!: number;
+
+  @Column({ default: true })
+  scoreApplied!: boolean;
 
   @Column({ type: 'varchar', nullable: true })
   appliedPowerUp!: string | null;

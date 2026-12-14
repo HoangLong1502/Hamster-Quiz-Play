@@ -1,12 +1,16 @@
-export type SessionPhase = 'lobby' | 'countdown' | 'question' | 'reveal' | 'paused' | 'finished';
+export type SessionPhase = 'lobby' | 'countdown' | 'question' | 'reveal' | 'pairing' | 'paused' | 'finished';
 
 export type GameMode = 'classic' | 'duel';
+
+export type SabotageType = 'swap' | 'stick';
 
 export interface DuelMatchView {
   playerAId: string;
   playerAName: string;
+  playerALives: number;
   playerBId: string;
   playerBName: string;
+  playerBLives: number;
   winnerId: string | null;
   status: 'open' | 'won' | 'draw';
 }
@@ -22,6 +26,7 @@ export interface PublicPlayer {
   id: string;
   displayName: string;
   totalScore: number;
+  lives: number;
   connectionStatus: 'online' | 'offline';
   joinedAt: string;
 }
@@ -102,6 +107,36 @@ export interface YourSelection {
   newScore: number;
 }
 
+export type QuestionCard = 'double_points' | 'attack' | 'steal';
+
+export interface QueueEntryView {
+  playerId: string;
+  displayName: string;
+  status: 'waiting' | 'active' | 'wrong' | 'correct';
+  place: number;
+}
+
+export interface PlayView {
+  queue: QueueEntryView[];
+  activePlayerId: string | null;
+  activeName: string | null;
+  answerEndsAt: number | null;
+  pendingTarget: boolean;
+  winnerId: string | null;
+  card: QuestionCard | null;
+  cardName: string | null;
+  lastResult: {
+    playerId: string;
+    displayName: string;
+    isCorrect: boolean;
+    awardedPoints: number;
+    targetId: string | null;
+    targetName: string | null;
+    taken: number;
+    timedOut?: boolean;
+  } | null;
+}
+
 export interface RoomSnapshot {
   sessionId: string;
   roomCode: string;
@@ -117,8 +152,10 @@ export interface RoomSnapshot {
   results: ResultsView | null;
   remainingMs: number;
   serverNow: number;
-  self?: { id: string; displayName: string; totalScore: number } | null;
+  self?: { id: string; displayName: string; totalScore: number; lives?: number } | null;
   yourSelection?: YourSelection | null;
+  sabotageOffer?: SabotageType | null;
+  play: PlayView | null;
 }
 
 export interface AnswerResult {
@@ -133,6 +170,19 @@ export interface AnswerResult {
   appliedPowerUp: 'double_points' | null;
   responseTime: number;
   duelOutcome?: 'win' | 'slow' | 'wrong';
+  lives?: number;
+  powerOffer?: SabotageType | null;
+  sabotage?: { type: SabotageType; sourceName: string }[] | null;
+}
+
+export interface SabotageHit {
+  id: string;
+  targetId: string;
+  sourceId: string;
+  sourceName: string;
+  type: SabotageType;
+  targetScore: number;
+  sourceScore: number;
 }
 
 export interface QuizAnswer {
@@ -150,7 +200,7 @@ export interface QuizQuestion {
   explanation: string | null;
   order: number;
   answers: QuizAnswer[];
-  powerUp: { type: 'double_points'; name: string; enabled: boolean; globallyEnabled: boolean; status: string } | null;
+  powerUp: { type: 'double_points' | 'attack' | 'steal'; name: string; enabled: boolean; globallyEnabled: boolean; status: string } | null;
 }
 
 export interface QuizDetail {

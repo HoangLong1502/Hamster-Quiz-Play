@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, Patch, Post } from '@nestjs/common';
 import { Public } from '../common/public.decorator';
 import { GameStateService } from './game-state.service';
 import { CreateSessionDto, JoinDto, SetModeDto } from './dto';
@@ -36,6 +36,11 @@ export class SessionController {
   @Get('sessions/:id')
   detail(@Param('id') id: string) {
     return this.sessions.adminDetail(id);
+  }
+
+  @Delete('sessions/:id')
+  discard(@Param('id') id: string) {
+    return this.sessions.discard(id);
   }
 
   @Patch('sessions/:id/mode')

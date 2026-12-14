@@ -12,6 +12,8 @@ export function MoleButton({
   disabled,
   tone,
   pop,
+  flee = false,
+  drift = false,
   onHit,
 }: {
   label: string;
@@ -20,6 +22,8 @@ export function MoleButton({
   disabled: boolean;
   tone: 'idle' | 'correct' | 'wrong' | 'reveal' | 'dim';
   pop: 'rise' | 'hide';
+  flee?: boolean;
+  drift?: boolean;
   onHit: () => void;
 }) {
   const [swinging, setSwinging] = useState(false);
@@ -69,36 +73,40 @@ export function MoleButton({
       disabled={disabled}
       onClick={click}
       aria-label={`${label}. ${content}`}
+      data-flee={flee ? 'true' : 'false'}
+      data-drift={drift ? 'true' : 'false'}
       className={`group h-full w-full bg-transparent p-0 text-center disabled:cursor-default ${
-        disabled ? '' : 'hammer-cursor'
-      } ${tone === 'dim' ? 'opacity-45' : ''}`}
+        flee ? 'answer-flee' : drift ? `answer-drift answer-drift-${index % 4}` : ''
+      } ${disabled ? '' : 'hammer-cursor'} ${tone === 'dim' ? 'opacity-45' : ''}`}
     >
-      <div className="relative mx-auto h-full min-h-64 w-full max-w-md">
-        <div className="pointer-events-none absolute inset-x-[18%] bottom-2 z-0 h-14 rounded-[50%] bg-[#e6c39a] shadow-[0_7px_0_#8a6244]" />
-        <div className="pointer-events-none absolute inset-x-[24%] bottom-5 z-0 h-7 rounded-[50%] bg-[#3b2618]" />
-        <div className="absolute inset-x-[14%] bottom-6 top-0 z-10 overflow-hidden">
+      <div className="relative mx-auto flex h-full min-h-0 w-full max-w-md flex-col sm:h-64">
+        <span
+          className={`relative z-30 mx-1 mb-1 block break-words rounded-xl border-2 px-1.5 py-1 text-left text-[12px] font-extrabold leading-snug shadow sm:mx-4 sm:rounded-2xl sm:px-3 sm:py-1.5 sm:text-base ${
+            hit
+              ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
+              : missed
+                ? 'border-rose-400 bg-rose-50 text-rose-800'
+                : 'border-[#efd3a4] bg-white text-ink'
+          }`}
+        >
+          <span className="mr-1 inline-grid h-4 w-4 place-items-center rounded-full bg-sky-500 align-middle text-[10px] text-white sm:h-6 sm:w-6 sm:text-xs">
+            {label}
+          </span>
+          {content}
+        </span>
+        <div className="relative min-h-[4.5rem] flex-1 sm:min-h-0">
+        <div className="pointer-events-none absolute inset-x-[18%] bottom-1 z-0 h-8 rounded-[50%] bg-[#e6c39a] shadow-[0_4px_0_#8a6244] sm:bottom-2 sm:h-14 sm:shadow-[0_7px_0_#8a6244]" />
+        <div className="pointer-events-none absolute inset-x-[24%] bottom-3 z-0 h-4 rounded-[50%] bg-[#3b2618] sm:bottom-5 sm:h-7" />
+        <div className="absolute inset-x-[8%] bottom-4 top-0 z-10 overflow-hidden sm:inset-x-[14%] sm:bottom-6">
           <div className={`absolute inset-x-0 bottom-0 flex flex-col items-center ${motion}`} style={delay}>
-            <span
-              className={`relative z-10 mb-[-18px] max-w-[15rem] rounded-2xl border-2 px-3 py-1.5 text-sm font-extrabold leading-tight shadow sm:text-base ${
-                hit
-                  ? 'border-emerald-500 bg-emerald-50 text-emerald-900'
-                  : missed
-                    ? 'border-rose-400 bg-rose-50 text-rose-800'
-                    : 'border-[#efd3a4] bg-white text-ink'
-              }`}
-            >
-              <span className="mr-1 inline-grid h-6 w-6 place-items-center rounded-full bg-sky-500 align-middle text-xs text-white">
-                {label}
-              </span>
-              {content}
-            </span>
             <MoleFace bow={BOWS[index % BOWS.length]} surprised={missed} happy={hit} />
           </div>
         </div>
-        <div className="pointer-events-none absolute inset-x-[18%] bottom-2 z-20 h-7 overflow-hidden">
-          <div className="absolute inset-x-0 bottom-0 h-14 rounded-[50%] bg-[#e6c39a]" />
+        <div className="pointer-events-none absolute inset-x-[18%] bottom-1 z-20 h-4 overflow-hidden sm:bottom-2 sm:h-7">
+          <div className="absolute inset-x-0 bottom-0 h-8 rounded-[50%] bg-[#e6c39a] sm:h-14" />
         </div>
         {swinging && <Hammer />}
+        </div>
       </div>
     </button>
   );
@@ -116,7 +124,7 @@ function Hammer() {
 
 function MoleFace({ bow, surprised, happy }: { bow: string; surprised: boolean; happy: boolean }) {
   return (
-    <svg viewBox="0 0 120 92" className="relative z-10 h-28 w-36 sm:h-32 sm:w-40" aria-hidden>
+    <svg viewBox="0 0 120 92" className="relative z-10 h-14 w-[4.5rem] sm:h-32 sm:w-40" aria-hidden>
       <ellipse cx="60" cy="58" rx="40" ry="28" fill="#f0b27a" />
       <ellipse cx="60" cy="62" rx="28" ry="18" fill="#ffe0c2" />
       <ellipse cx="28" cy="36" rx="14" ry="16" fill="#f0b27a" />

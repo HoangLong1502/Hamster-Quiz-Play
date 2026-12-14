@@ -1,4 +1,10 @@
-export const POWER_UP_TYPES = ['double_points'] as const;
+export const POWER_UP_TYPES = ['double_points', 'attack', 'steal'] as const;
+
+export const QUESTION_CARDS: Record<Exclude<PowerUpType, never>, { name: string; description: string }> = {
+  double_points: { name: 'X2 điểm', description: 'Trả lời đúng được 10 điểm thay vì 5.' },
+  attack: { name: 'Thẻ tấn công', description: 'Trả lời đúng thì chọn một nhóm khác để trừ 5 điểm.' },
+  steal: { name: 'Thẻ cướp điểm', description: 'Trả lời đúng thì lấy 5 điểm từ một nhóm khác.' },
+};
 export type PowerUpType = (typeof POWER_UP_TYPES)[number];
 
 export const SPEED_POINT_MAX = 10;
@@ -67,12 +73,8 @@ class DoublePointsScorer implements PowerUpScorer {
 
 const SCORERS = new Map<PowerUpType, PowerUpScorer>([['double_points', new DoublePointsScorer()]]);
 
-export function listPowerUpCatalog(): Array<Pick<PowerUpScorer, 'type' | 'name' | 'description'>> {
-  return [...SCORERS.values()].map((scorer) => ({
-    type: scorer.type,
-    name: scorer.name,
-    description: scorer.description,
-  }));
+export function listPowerUpCatalog(): Array<{ type: PowerUpType; name: string; description: string }> {
+  return POWER_UP_TYPES.map((type) => ({ type, ...QUESTION_CARDS[type] }));
 }
 
 export function getPowerUpScorer(type: string): PowerUpScorer | null {
