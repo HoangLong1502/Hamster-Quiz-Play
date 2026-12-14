@@ -6,9 +6,9 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomBytes } from 'crypto';
-import { QueryFailedError, Repository } from 'typeorm';
+import { In, QueryFailedError, Repository } from 'typeorm';
 import { buildJoinUrl } from '../common/public-url';
-import { GameSession, Player, Question, Quiz } from '../entities';
+import { GameSession, Player, PlayerAnswer, Question, Quiz, SessionPowerUp } from '../entities';
 import { SettingsService } from '../settings/settings.service';
 import { normalizeDisplayName } from './display-name';
 import { GameStateService } from './game-state.service';
@@ -20,6 +20,8 @@ export class SessionService {
   constructor(
     @InjectRepository(GameSession) private readonly sessions: Repository<GameSession>,
     @InjectRepository(Player) private readonly players: Repository<Player>,
+    @InjectRepository(PlayerAnswer) private readonly answers: Repository<PlayerAnswer>,
+    @InjectRepository(SessionPowerUp) private readonly sessionPowerUps: Repository<SessionPowerUp>,
     @InjectRepository(Quiz) private readonly quizzes: Repository<Quiz>,
     @InjectRepository(Question) private readonly questions: Repository<Question>,
     private readonly settings: SettingsService,
@@ -52,6 +54,7 @@ export class SessionService {
   }
 
   async list() {
+    await this.purgeFinished();
     const sessions = await this.sessions.find({
       relations: { quiz: true, players: true },
       order: { createdAt: 'DESC' },
@@ -68,6 +71,27 @@ export class SessionService {
       startedAt: session.startedAt,
       endedAt: session.endedAt,
     }));
+  }
+
+  async purgeFinished() {
+    const finished = await this.sessions.find({ where: { status: 'finished' }, select: { id: true } });
+    for (const session of finished) await this.removeSession(session.id);
+  }
+
+  async discard(id: string) {
+    const session = await this.sessions.findOne({ where: { id } });
+    if (!session || session.status !== 'finished') return { ok: true };
+    await this.removeSession(id);
+    return { ok: true };
+  }
+
+  private async removeSession(id: string) {
+    const players = await this.players.find({ where: { sessionId: id }, select: { id: true } });
+    const ids = players.map((player) => player.id);
+    if (ids.length > 0) await this.answers.delete({ playerId: In(ids) });
+    await this.sessionPowerUps.delete({ sessionId: id });
+    await this.players.delete({ sessionId: id });
+    await this.sessions.delete({ id });
   }
 
   adminDetail(id: string) {
@@ -136,6 +160,7 @@ export class SessionService {
           displayNameLower,
           sessionToken: randomBytes(32).toString('hex'),
           totalScore: 0,
+          lives: 5,
           connectionStatus: 'offline',
         }),
       );

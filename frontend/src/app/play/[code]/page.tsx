@@ -20,6 +20,12 @@ export default function PlayPage() {
     setPlayer(saved);
   }, [code, router]);
 
-  if (!player) return <main className="arcade-sky grid min-h-dvh place-items-center font-bold text-white">Loading your game…</main>;
+  if (!player) {
+    return (
+      <main className="garden-sky grid min-h-dvh place-items-center px-4 font-extrabold text-ink">
+        Loading your game…
+      </main>
+    );
+  }
   return <PlayScreen roomCode={code} token={player.token} displayName={player.displayName} />;
 }

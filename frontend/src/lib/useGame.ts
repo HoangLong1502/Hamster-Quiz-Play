@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import type { AnswerResult, RoomSnapshot } from './types';
+import type { AnswerResult, RoomSnapshot, SabotageHit } from './types';
 
 export function socketUrl() {
   if (typeof window !== 'undefined') {
@@ -26,6 +26,7 @@ export function useGame(options: { roomCode: string; role: 'admin' | 'player'; t
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AnswerResult | null>(null);
+  const [sabotage, setSabotage] = useState<SabotageHit | null>(null);
   const [pulse, setPulse] = useState(false);
   const [timing, setTiming] = useState<Timing | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -54,15 +55,22 @@ export function useGame(options: { roomCode: string; role: 'admin' | 'player'; t
             incoming.question?.id === prev.question.id &&
             (prev.duel?.round ?? -1) === (incoming.duel?.round ?? -1),
         );
+        const nextSelf = incoming.self ?? prev?.self ?? null;
+        const listedLives = incoming.players?.find((player) => player.id === nextSelf?.id)?.lives;
         return {
           ...incoming,
-          self: incoming.self ?? prev?.self ?? null,
+          self: nextSelf ? { ...nextSelf, lives: listedLives ?? nextSelf.lives ?? prev?.self?.lives } : null,
           yourSelection: personal ? incoming.yourSelection ?? null : sameQuestion ? prev?.yourSelection ?? null : null,
+          sabotageOffer: (() => {
+            const kept = personal ? incoming.sabotageOffer ?? null : sameQuestion ? prev?.sabotageOffer ?? null : null;
+            return kept === 'swap' ? null : kept;
+          })(),
         };
       });
       const questionKey = incoming.question ? `${incoming.duel?.round ?? -1}:${incoming.question.id}` : null;
       if (incoming.status === 'finished' || (questionRef.current && questionKey !== questionRef.current)) {
         setResult(null);
+        setSabotage(null);
       }
       questionRef.current = questionKey;
       const active = Boolean(incoming.powerUp?.active);
@@ -110,13 +118,7 @@ export function useGame(options: { roomCode: string; role: 'admin' | 'player'; t
         if (!prev || typeof payload.totalScore !== 'number') return prev;
         const score = payload.totalScore;
         const self = prev.self && prev.self.id === payload.playerId ? { ...prev.self, totalScore: score } : prev.self;
-        return {
-          ...prev,
-          self,
-          players: prev.players.map((player) =>
-            player.id === payload.playerId ? { ...player, totalScore: score } : player,
-          ),
-        };
+        return { ...prev, self };
       });
     });
     socket.on('timer_updated', (payload: { remainingMs: number; status: string }) => {
@@ -128,6 +130,9 @@ export function useGame(options: { roomCode: string; role: 'admin' | 'player'; t
       setResult(payload);
       setRoom((prev) => {
         if (!prev) return prev;
+        const self = prev.self
+          ? { ...prev.self, lives: payload.lives ?? prev.self.lives }
+          : prev.self;
         return {
           ...prev,
           yourSelection: {
@@ -138,12 +143,37 @@ export function useGame(options: { roomCode: string; role: 'admin' | 'player'; t
             oldScore: payload.oldScore,
             newScore: payload.newScore,
           },
-          self: prev.self ? { ...prev.self, totalScore: payload.newScore } : prev.self,
+          self,
+          players: typeof payload.lives === 'number' && self
+            ? prev.players.map((player) => (player.id === self.id ? { ...player, lives: payload.lives! } : player))
+            : prev.players,
+          sabotageOffer: (payload.powerOffer ?? prev.sabotageOffer) === 'swap' ? null : payload.powerOffer ?? prev.sabotageOffer ?? null,
         };
       });
     });
     socket.on('powerup_activated', (payload: { active?: boolean }) => {
       if (payload?.active) setPulse(true);
+    });
+    socket.on('sabotage_hit', (payload: SabotageHit) => {
+      if (!payload?.targetId || !payload.id) return;
+      setSabotage(payload);
+      setRoom((prev) => {
+        if (!prev) return prev;
+        const self = prev.self && prev.self.id === payload.targetId
+          ? { ...prev.self, totalScore: payload.targetScore }
+          : prev.self && prev.self.id === payload.sourceId
+            ? { ...prev.self, totalScore: payload.sourceScore }
+            : prev.self;
+        return {
+          ...prev,
+          self,
+          players: prev.players.map((player) => {
+            if (player.id === payload.targetId) return { ...player, totalScore: payload.targetScore };
+            if (player.id === payload.sourceId) return { ...player, totalScore: payload.sourceScore };
+            return player;
+          }),
+        };
+      });
     });
 
     return () => {
@@ -175,5 +205,5 @@ export function useGame(options: { roomCode: string; role: 'admin' | 'player'; t
     });
   }
 
-  return { room, connected, error, result, pulse, setPulse, remainingMs, emit };
+  return { room, connected, error, result, sabotage, pulse, setPulse, remainingMs, emit };
 }

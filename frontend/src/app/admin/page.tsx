@@ -28,13 +28,13 @@ export default function DashboardPage() {
       <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Card label="Total quizzes" value={stats.quizCount} />
         <Card label="Total questions" value={stats.questionCount} />
-        <Card label="Total game sessions" value={stats.sessionCount} />
-        <Card label="Total players" value={stats.playerCount} />
+        <Card label="Open rooms" value={stats.sessionCount} />
+        <Card label="Players in open rooms" value={stats.playerCount} />
       </div>
       <section className="mt-6 rounded-3xl bg-white p-5 shadow-sm">
-        <h2 className="font-display text-2xl">Recent game activity</h2>
+        <h2 className="font-display text-2xl">Open rooms</h2>
         <ul className="mt-3 divide-y">
-          {stats.recent.length === 0 && <li className="py-3 text-sm text-slate-500">No games yet.</li>}
+          {stats.recent.length === 0 && <li className="py-3 text-sm text-slate-500">No open rooms. Finished games are removed when you leave the results.</li>}
           {stats.recent.map((session) => (
             <li key={session.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
               <div>

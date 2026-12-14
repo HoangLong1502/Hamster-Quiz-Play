@@ -24,7 +24,7 @@ export default function SessionsPage() {
     <div>
       <h1 className="font-display text-4xl">Game sessions</h1>
       <ul className="mt-5 space-y-3">
-        {sessions.length === 0 && <li className="text-slate-500">No rooms yet. Open a quiz and choose Ready for Quiz.</li>}
+        {sessions.length === 0 && <li className="text-slate-500">No open rooms. Finished games are removed when you leave the results.</li>}
         {sessions.map((session) => (
           <li key={session.id} className="rounded-3xl bg-white p-4 shadow-sm">
             <Link href={`/admin/sessions/${session.id}`} className="font-display text-2xl text-indigo-700">{session.quizTitle}</Link>
